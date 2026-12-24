@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-neoradio-a62d3c2e-6d8f-4f9a-bf1b-405629177593</string>
+    <string name="recaptcha_site_key" translatable="false">6LdCL1AuAAAAALDjIHfNP4OMBGBQmAJhXiTbP4Jy</string>
+</resources>

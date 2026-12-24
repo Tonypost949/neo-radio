@@ -1,0 +1,177 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidEqList(list) {
+      return list is list && list.size() == 31 && (list[0] is number);
+    }
+
+    function isValidSettings(data, userId) {
+      return data.userId == userId &&
+        data.visualizerOn is bool &&
+        data.randomCycleOn is bool &&
+        data.lyricsOn is bool &&
+        data.beatResponseOn is bool &&
+        data.responseLightsOn is bool &&
+        data.eqEnabled is bool &&
+        data.autoTuneEqOn is bool &&
+        data.radioModeOn is bool &&
+        data.songIdOn is bool &&
+        data.lockScreenDisplayOn is bool &&
+        data.shuffleOn is bool &&
+        data.repeatOn is bool &&
+        data.eqPreset is string && data.eqPreset.size() >= 1 && data.eqPreset.size() <= 32 &&
+        isValidEqList(data.eqBands31) &&
+        data.visualizerPresetId is string && data.visualizerPresetId.size() >= 1 && data.visualizerPresetId.size() <= 200 &&
+        data.radioSource is string && data.radioSource.size() >= 1 && data.radioSource.size() <= 40 &&
+        data.radioFreqMhz is number && data.radioFreqMhz >= 50.0 && data.radioFreqMhz <= 200.0 &&
+        data.rtlTcpHost is string && data.rtlTcpHost.size() <= 128 &&
+        data.rtlTcpPort is int && data.rtlTcpPort >= 1 && data.rtlTcpPort <= 65535 &&
+        data.translationLanguage is string && data.translationLanguage.size() >= 1 && data.translationLanguage.size() <= 40 &&
+        data.lastArchiveId is string && data.lastArchiveId.size() >= 1 && data.lastArchiveId.size() <= 128 &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidArchive(data, userId) {
+      return data.userId == userId &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 120 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
+        data.eqPreset is string && data.eqPreset.size() >= 1 && data.eqPreset.size() <= 32 &&
+        isValidEqList(data.eqBands31) &&
+        data.toggleSnapshot is map &&
+        data.playlistCount is int && data.playlistCount >= 0 && data.playlistCount <= 500 &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidPlaylist(data, userId) {
+      return data.userId == userId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.trackIds is list && data.trackIds.size() <= 200 &&
+        (data.trackIds.size() == 0 || data.trackIds[0] is string) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSongIdRecord(data, userId) {
+      return data.userId == userId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 160 &&
+        data.sourceLabel is string && data.sourceLabel.size() >= 1 && data.sourceLabel.size() <= 80 &&
+        data.frequencyMhz is number && data.frequencyMhz >= 0.0 && data.frequencyMhz <= 200.0 &&
+        data.confidence is string && data.confidence.size() >= 1 && data.confidence.size() <= 40 &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /users/{userId}/settings/{settingsId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(settingsId);
+      allow create: if isOwner(userId) &&
+        isValidId(settingsId) &&
+        incoming().keys().hasAll([
+          'userId', 'visualizerOn', 'randomCycleOn', 'lyricsOn', 'beatResponseOn',
+          'responseLightsOn', 'eqEnabled', 'autoTuneEqOn', 'radioModeOn', 'songIdOn',
+          'lockScreenDisplayOn', 'shuffleOn', 'repeatOn', 'eqPreset', 'eqBands31',
+          'visualizerPresetId', 'radioSource', 'radioFreqMhz', 'rtlTcpHost',
+          'rtlTcpPort', 'translationLanguage', 'lastArchiveId', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'visualizerOn', 'randomCycleOn', 'lyricsOn', 'beatResponseOn',
+          'responseLightsOn', 'eqEnabled', 'autoTuneEqOn', 'radioModeOn', 'songIdOn',
+          'lockScreenDisplayOn', 'shuffleOn', 'repeatOn', 'eqPreset', 'eqBands31',
+          'visualizerPresetId', 'radioSource', 'radioFreqMhz', 'rtlTcpHost',
+          'rtlTcpPort', 'translationLanguage', 'lastArchiveId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidSettings(incoming(), userId);
+      allow update: if isOwner(userId) &&
+        isValidId(settingsId) &&
+        isValidSettings(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'visualizerOn', 'randomCycleOn', 'lyricsOn', 'beatResponseOn',
+          'responseLightsOn', 'eqEnabled', 'autoTuneEqOn', 'radioModeOn', 'songIdOn',
+          'lockScreenDisplayOn', 'shuffleOn', 'repeatOn', 'eqPreset', 'eqBands31',
+          'visualizerPresetId', 'radioSource', 'radioFreqMhz', 'rtlTcpHost',
+          'rtlTcpPort', 'translationLanguage', 'lastArchiveId', 'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(settingsId);
+    }
+
+    // Immutable backup archives: append-only (no overwrite/update permitted)
+    match /users/{userId}/archives/{archiveId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(archiveId);
+      allow create: if isOwner(userId) &&
+        isValidId(archiveId) &&
+        incoming().keys().hasAll([
+          'userId', 'reason', 'summary', 'eqPreset', 'eqBands31',
+          'toggleSnapshot', 'playlistCount', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'reason', 'summary', 'eqPreset', 'eqBands31',
+          'toggleSnapshot', 'playlistCount', 'createdAt'
+        ]) &&
+        isValidArchive(incoming(), userId);
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    match /users/{userId}/playlists/{playlistId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(playlistId);
+      allow create: if isOwner(userId) &&
+        isValidId(playlistId) &&
+        incoming().keys().hasAll(['userId', 'name', 'trackIds', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'name', 'trackIds', 'createdAt', 'updatedAt']) &&
+        isValidPlaylist(incoming(), userId);
+      allow update: if isOwner(userId) &&
+        isValidId(playlistId) &&
+        isValidPlaylist(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'trackIds', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(playlistId);
+    }
+
+    match /users/{userId}/songHistory/{historyId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(historyId);
+      allow create: if isOwner(userId) &&
+        isValidId(historyId) &&
+        incoming().keys().hasAll([
+          'userId', 'title', 'artist', 'sourceLabel', 'frequencyMhz', 'confidence', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'userId', 'title', 'artist', 'sourceLabel', 'frequencyMhz', 'confidence', 'createdAt'
+        ]) &&
+        isValidSongIdRecord(incoming(), userId);
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(historyId);
+    }
+  }
+}

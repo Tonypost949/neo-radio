@@ -1,0 +1,411 @@
+package com.example
+
+import android.Manifest
+import android.app.Activity
+import android.app.Application
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognizerIntent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.NeoAuthScreen
+import com.example.data.configureAppCheck
+import com.example.data.signOutUser
+import com.example.ui.components.AiStudioOverlay
+import com.example.ui.components.IndividualTogglesBar
+import com.example.ui.components.InstructionsOverlay
+import com.example.ui.components.LibrarySectionCard
+import com.example.ui.components.PocketLockOverlay
+import com.example.ui.components.RadioControlPanel
+import com.example.ui.components.StereoHeadUnitChassis
+import com.example.ui.components.TopPocketHudBar
+import com.example.ui.components.VisualizationAndLyricsSection
+import com.example.ui.theme.NeoColors
+import com.example.ui.theme.NeoRadioTheme
+import com.example.viewmodel.NeoRadioViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Mandatory: Firebase App Check MUST be configured FIRST before any Firebase service calls
+        configureAppCheck(this, intent)
+        enableEdgeToEdge()
+        setContent {
+            NeoRadioTheme {
+                NeoRadioAuthGateRoot()
+            }
+        }
+    }
+}
+
+/**
+ * Auth-gated root following Firebase Auth best practices:
+ * - Observes FirebaseAuth.AuthStateListener cleanly.
+ * - Shows Google Sign-In screen when signed out.
+ * - Scopes the signed-in NeoRadioViewModel & Firestore listeners strictly inside `key(uid)`
+ *   so account switches or sign-out immediately cancel prior snapshot listeners.
+ */
+@Composable
+private fun NeoRadioAuthGateRoot() {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        NeoAuthScreen()
+    } else {
+        key(user.uid) {
+            val context = LocalContext.current
+            val app = context.applicationContext as Application
+            val vm: NeoRadioViewModel = viewModel(
+                key = user.uid,
+                factory = NeoRadioViewModel.factory(
+                    application = app,
+                    uid = user.uid,
+                    userName = user.displayName ?: "NeoRadio DJ",
+                    userEmail = user.email.orEmpty()
+                )
+            )
+            NeoRadioRootScreen(viewModel = vm)
+        }
+    }
+}
+
+@Composable
+private fun NeoRadioRootScreen(viewModel: NeoRadioViewModel) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val audioFrame by viewModel.visualFrame.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var pendingDocQuestion by remember { mutableStateOf("Summarize key highlights and extract lyrics/tracklists.") }
+    var pendingMicPurpose by remember { mutableStateOf("caption") } // "caption" or "external_radio"
+
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            if (pendingMicPurpose == "external_radio") {
+                viewModel.toggleExternalRadioInput()
+            } else {
+                viewModel.startMicAndLiveTranscription(enableTranscription = true)
+            }
+        }
+    }
+
+    val importLocalAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            viewModel.importLocalAudioUri(uri)
+        }
+    }
+
+    val transcribeAudioFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.transcribeAudioFileFromUri(uri)
+    }
+
+    val analyzeDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.analyzeDocumentFromUri(uri, pendingDocQuestion)
+    }
+
+    val voiceRecognizerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spoken.isNullOrBlank()) {
+                viewModel.sendDjChatMessage(spoken, speakReply = true)
+            }
+        }
+    }
+
+    fun requestLiveAudioCaptionToggle() {
+        if (state.isLiveTranscribing) {
+            viewModel.stopMicAndLiveTranscription()
+        } else {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                viewModel.startMicAndLiveTranscription(enableTranscription = true)
+            } else {
+                pendingMicPurpose = "caption"
+                recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
+    fun requestExternalRadioMonitorToggle() {
+        if (state.radioState.externalInputActive) {
+            viewModel.toggleExternalRadioInput()
+        } else {
+            val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                viewModel.toggleExternalRadioInput()
+            } else {
+                pendingMicPurpose = "external_radio"
+                recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(NeoColors.ObsidianBg)
+    ) {
+        Scaffold(
+            containerColor = NeoColors.ObsidianBg,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 680.dp)
+                        .verticalScroll(rememberScrollState())
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // 1. Top Quick-Action Pocket HUD Bar
+                    val anyPlaying = state.deckA.isPlaying || state.deckB.isPlaying
+                    TopPocketHudBar(
+                        isPlaying = anyPlaying,
+                        shuffleOn = state.toggles.shuffleOn,
+                        radioModeOn = state.toggles.radioModeOn,
+                        lockEnabled = state.toggles.lockScreenDisplayOn,
+                        onPrev = viewModel::playPreviousOnActiveDeck,
+                        onPlayPause = { viewModel.togglePlayDeck(if (state.crossfader <= 0f) 0 else 1) },
+                        onNext = viewModel::playNextOnActiveDeck,
+                        onShuffle = viewModel::toggleShuffle,
+                        onRadioToggle = viewModel::toggleRadioMode,
+                        onLock = { viewModel.setPocketLockOpen(true) }
+                    )
+
+                    // 2. 12 Individual Independent ON/OFF Switches + Instant RANDOM + Sync + Docs
+                    IndividualTogglesBar(
+                        toggles = state.toggles,
+                        isCloudSyncing = state.isCloudSyncing,
+                        cloudSyncBanner = state.cloudSyncBanner,
+                        onToggleVisualizer = viewModel::toggleVisualizer,
+                        onJumpRandomNow = { viewModel.jumpToRandomVisualizer(showToast = true) },
+                        onToggleRandomCycle = viewModel::toggleRandomCycle,
+                        onToggleLyrics = viewModel::toggleLyrics,
+                        onToggleBeatResponse = viewModel::toggleBeatResponse,
+                        onToggleResponseLights = viewModel::toggleResponseLights,
+                        onToggleEq = viewModel::toggleEqEnabled,
+                        onToggleAutoTuneEq = viewModel::toggleAutoTuneEq,
+                        onToggleRadioMode = viewModel::toggleRadioMode,
+                        onToggleSongId = viewModel::toggleSongId,
+                        onToggleLockScreenDisplay = viewModel::toggleLockScreenDisplay,
+                        onToggleShuffle = viewModel::toggleShuffle,
+                        onToggleRepeat = viewModel::toggleRepeat,
+                        onSyncArchiveFirst = { viewModel.syncToCloudWithArchiveFirst() },
+                        onOpenInstructions = { viewModel.setInstructionsOpen(true) }
+                    )
+
+                    // 3. Real Built-In Radio & Antenna Workarounds Panel (when Radio Mode ON)
+                    if (state.toggles.radioModeOn) {
+                        RadioControlPanel(
+                            radioState = state.radioState,
+                            songIdOn = state.toggles.songIdOn,
+                            songHistory = state.songHistory,
+                            onSelectSource = viewModel::selectRadioSource,
+                            onSetFrequency = viewModel::setRadioFrequency,
+                            onStepFrequency = viewModel::stepRadioFrequency,
+                            onUpdateRtlTcp = viewModel::updateRtlTcpConfig,
+                            onConnectRtlTcp = viewModel::connectRtlTcp,
+                            onDisconnectRtlTcp = viewModel::disconnectRtlTcp,
+                            onScanUsbSdr = viewModel::scanAndRequestUsbRtlSdr,
+                            onSetAudioRoute = viewModel::setAudioRouteMode,
+                            onToggleExternalInput = { requestExternalRadioMonitorToggle() },
+                            onPlayStream = viewModel::playLabeledInternetStream,
+                            onIdentifySong = viewModel::identifyCurrentSong,
+                            onRefreshHardware = viewModel::refreshRadioHardware
+                        )
+                    }
+
+                    // 4. Car Stereo DIN Head Unit + Pre-EQ Response Lights + Real 31-Band EQ
+                    StereoHeadUnitChassis(
+                        state = state,
+                        audioFrame = audioFrame,
+                        onStopAll = {
+                            if (state.deckA.isPlaying) viewModel.togglePlayDeck(0)
+                            if (state.deckB.isPlaying) viewModel.togglePlayDeck(1)
+                            viewModel.disconnectRtlTcp()
+                        },
+                        onOpenAiStudio = { viewModel.setAiStudioOpen(true) },
+                        onSignOut = {
+                            scope.launch { signOutUser(context) }
+                        },
+                        onSeekDeckA = { viewModel.seekDeck(0, it) },
+                        onSeekDeckB = { viewModel.seekDeck(1, it) },
+                        onSetCueDeckB = { viewModel.setCuePoint(1) },
+                        onJumpCueDeckB = { viewModel.jumpToCue(1) },
+                        onSetVolume = viewModel::setMasterVolume,
+                        onToggleMute = viewModel::toggleMute,
+                        onCrossfaderChange = viewModel::setCrossfader,
+                        onHardDrop = viewModel::triggerHardDrop,
+                        onVinylKickback = viewModel::triggerVinylKickback,
+                        onBeatBlend = viewModel::triggerBeatBlend,
+                        onTogglePlayDeck = viewModel::togglePlayDeck,
+                        onEqPreset = viewModel::selectEqPreset,
+                        onToggleEqEnabled = viewModel::toggleEqEnabled,
+                        onToggleAutoTuneEq = viewModel::toggleAutoTuneEq,
+                        onEqBandChange = viewModel::setEqBand
+                    )
+
+                    // 5. Unified 451-Preset Visualizer Deck + Always-On Live AI Lyrics
+                    VisualizationAndLyricsSection(
+                        state = state,
+                        audioFrame = audioFrame,
+                        onToggleVisualizerOn = viewModel::toggleVisualizer,
+                        onJumpRandom = { viewModel.jumpToRandomVisualizer(showToast = true) },
+                        onToggleRandomCycle = viewModel::toggleRandomCycle,
+                        onSelectMilkDrop = viewModel::selectMilkDropPreset,
+                        onSelectAvs = viewModel::selectAvsPreset,
+                        onSelectClassic = viewModel::selectClassicVisualizer,
+                        onOpenFullLockVisualizer = { viewModel.setPocketLockOpen(true) },
+                        onToggleLiveAiListen = { requestLiveAudioCaptionToggle() },
+                        onPickAudioToTranscribe = { transcribeAudioFileLauncher.launch(arrayOf("audio/*")) },
+                        onSelectTranslationLanguage = viewModel::setTranslationLanguage,
+                        onMilkDropStatus = viewModel::onMilkDropStatusUpdate
+                    )
+
+                    // 6. Track Library, Favorites & Playlists
+                    LibrarySectionCard(
+                        state = state,
+                        onSelectTab = viewModel::setLibraryTab,
+                        onSearchChange = viewModel::setSearchQuery,
+                        onLoadTrackToDeck = { deckIdx, trk -> viewModel.loadTrackToDeck(deckIdx, trk, autoPlay = true) },
+                        onToggleFavorite = viewModel::toggleFavorite,
+                        onImportLocalAudio = { importLocalAudioLauncher.launch(arrayOf("audio/*")) },
+                        onCreatePlaylist = viewModel::createPlaylist,
+                        onAddTrackToPlaylist = viewModel::addTrackToPlaylist
+                    )
+
+                    Spacer(Modifier.height(24.dp))
+                }
+            }
+        }
+
+        // 7. Full-Screen Pocket Lock Overlay (Unified 451-Preset Background + Beat-Synced Lyrics + Song ID)
+        if (state.isPocketLockOpen && state.toggles.lockScreenDisplayOn) {
+            PocketLockOverlay(
+                state = state,
+                audioFrame = audioFrame,
+                onNextTrack = viewModel::playNextOnActiveDeck,
+                onUnlock = { viewModel.setPocketLockOpen(false) },
+                onToggleVisualizerOn = viewModel::toggleVisualizer,
+                onRandomVisualizer = { viewModel.jumpToRandomVisualizer(showToast = false) },
+                onToggleRandomCycle = viewModel::toggleRandomCycle,
+                onToggleLiveAiListen = { requestLiveAudioCaptionToggle() },
+                onIdentifySong = viewModel::identifyCurrentSong,
+                onSelectTranslationLanguage = viewModel::setTranslationLanguage,
+                onMilkDropStatus = viewModel::onMilkDropStatusUpdate
+            )
+        }
+
+        // 8. 100% Free-Tier NEO AI Studio Overlay
+        if (state.isAiStudioOpen) {
+            AiStudioOverlay(
+                state = state,
+                onClose = { viewModel.setAiStudioOpen(false) },
+                onSelectTab = viewModel::setActiveAiTab,
+                onToggleLiveListen = { requestLiveAudioCaptionToggle() },
+                onSelectLanguage = viewModel::setTranslationLanguage,
+                onPickAudioToTranscribe = { transcribeAudioFileLauncher.launch(arrayOf("audio/*")) },
+                onIdentifySong = viewModel::identifyCurrentSong,
+                onRunGoogleSearch = viewModel::runMusicResearchAndMatch,
+                onSendDjChat = viewModel::sendDjChatMessage,
+                onStartVoiceDjInput = {
+                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Talk to NEO AI DJ...")
+                    }
+                    runCatching { voiceRecognizerLauncher.launch(intent) }
+                },
+                onToggleVoiceReplies = viewModel::toggleVoiceReplies,
+                onGenerateSong = viewModel::generateAiSongAndLoad,
+                onScoreLibrary = viewModel::runAiTrackScoring,
+                onLoadScoredTrackToDeckB = { id ->
+                    state.tracks.firstOrNull { it.id == id }?.let { viewModel.loadTrackToDeck(1, it, autoPlay = false) }
+                },
+                onPickDocumentToAnalyze = { question ->
+                    pendingDocQuestion = question
+                    analyzeDocumentLauncher.launch(arrayOf("application/pdf", "text/*", "*/*"))
+                }
+            )
+        }
+
+        // 9. In-App Instructions, Antenna Facts & Immutable Archive Log Overlay
+        if (state.isInstructionsOpen) {
+            InstructionsOverlay(
+                archives = state.archives,
+                onClose = { viewModel.setInstructionsOpen(false) }
+            )
+        }
+    }
+}
