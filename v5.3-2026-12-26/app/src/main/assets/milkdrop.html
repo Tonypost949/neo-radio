@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  canvas { display: block; width: 100vw; height: 100vh; transform-origin: center center; transition: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="viz/isSupported.min.js"></script>
+<script src="viz/butterchurn.min.js"></script>
+<script src="viz/butterchurnExtraImages.min.js"></script>
+<script src="viz/butterchurnPresets.min.js"></script>
+<script src="viz/butterchurnPresetsExtra.min.js"></script>
+<script src="viz/butterchurnPresetsExtra2.min.js"></script>
+<script src="viz/butterchurnPresetsMD1.min.js"></script>
+<script src="viz/butterchurnPresetsMinimal.min.js"></script>
+<script src="viz/butterchurnPresetsNonMinimal.min.js"></script>
+<script>
+(function() {
+  var canvas = document.getElementById('c');
+  var viz = null;
+  var audioCtx = null;
+  var osc = null;
+  var osc2 = null;
+  var gain = null;
+  var presets = {};
+  var presetKeys = [];
+  var currentIdx = 0;
+  var beatEnabled = true;
+  var beatBoost = 1.0;
+  var speedScale = 1.0;
+
+  function collectPresets() {
+    var sources = [
+      window.butterchurnPresets,
+      window.butterchurnPresetsExtra,
+      window.butterchurnPresetsExtra2,
+      window.butterchurnPresetsMD1,
+      window.butterchurnPresetsMinimal,
+      window.butterchurnPresetsNonMinimal
+    ];
+    for (var i = 0; i < sources.length; i++) {
+      var src = sources[i];
+      if (!src) continue;
+      var map = typeof src.getPresets === 'function' ? src.getPresets() : src;
+      if (map && typeof map === 'object') {
+        var keys = Object.keys(map);
+        for (var k = 0; k < keys.length; k++) {
+          presets[keys[k]] = map[keys[k]];
+        }
+      }
+    }
+    presetKeys = Object.keys(presets);
+  }
+
+  var reportedUnsupported = false;
+  var consecutiveRenderErrors = 0;
+  var consecutiveSlowFrames = 0;
+  var lastRenderTs = 0;
+
+  function notifyUnsupported() {
+    if (reportedUnsupported) return;
+    reportedUnsupported = true;
+    viz = null;
+    if (window.MilkDropBridge) {
+      try { window.MilkDropBridge.onUnsupported(); } catch (e) {}
+    }
+  }
+
+  function resize() {
+    var rawW = Math.max(180, window.innerWidth || 320);
+    var rawH = Math.max(180, window.innerHeight || 240);
+    var maxDim = 360;
+    var scale = Math.min(1, maxDim / Math.max(rawW, rawH));
+    var w = Math.max(180, Math.floor(rawW * scale));
+    var h = Math.max(180, Math.floor(rawH * scale));
+    canvas.width = w;
+    canvas.height = h;
+    if (viz) {
+      try { viz.setRendererSize(w, h); } catch (e) { notifyUnsupported(); }
+    }
+  }
+
+  canvas.addEventListener('webglcontextlost', function(e) {
+    try { e.preventDefault(); } catch (_) {}
+    notifyUnsupported();
+  }, false);
+
+  function init() {
+    try {
+      var supported = typeof isButterchurnSupported === 'function' ? isButterchurnSupported() : true;
+      if (!supported || !window.butterchurn) {
+        notifyUnsupported();
+        return;
+      }
+      collectPresets();
+      var AC = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AC();
+      var dest = audioCtx.createGain();
+      dest.gain.value = 0.0;
+      osc = audioCtx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = 60;
+      osc2 = audioCtx.createOscillator();
+      osc2.type = 'triangle';
+      osc2.frequency.value = 180;
+      gain = audioCtx.createGain();
+      gain.gain.value = 0.28;
+      osc.connect(gain);
+      osc2.connect(gain);
+      gain.connect(dest);
+      dest.connect(audioCtx.destination);
+      try { osc.start(); osc2.start(); } catch (e) {}
+
+      resize();
+      var bc = window.butterchurn.default || window.butterchurn;
+      viz = bc.createVisualizer(audioCtx, canvas, {
+        width: canvas.width,
+        height: canvas.height,
+        pixelRatio: 1,
+        textureRatio: 1
+      });
+      if (window.butterchurnExtraImages && typeof window.butterchurnExtraImages.getImages === 'function') {
+        try { viz.loadExtraImages(window.butterchurnExtraImages.getImages()); } catch (e) {}
+      }
+      viz.connectAudio(gain);
+
+      if (presetKeys.length > 0) {
+        currentIdx = Math.floor(Math.random() * presetKeys.length);
+        viz.loadPreset(presets[presetKeys[currentIdx]], 0.0);
+        var t0 = performance.now();
+        viz.render();
+        var initRenderMs = performance.now() - t0;
+        if (initRenderMs > 900) {
+          // Software WebGL is far too slow and would starve the device UI thread
+          notifyUnsupported();
+          return;
+        }
+        if (window.MilkDropBridge) {
+          window.MilkDropBridge.onReady(presetKeys.length, presetKeys[currentIdx]);
+        }
+      } else {
+        notifyUnsupported();
+        return;
+      }
+      requestAnimationFrame(loop);
+    } catch (e) {
+      notifyUnsupported();
+    }
+  }
+
+  function loop(now) {
+    if (reportedUnsupported) return;
+    if (!lastRenderTs || (now - lastRenderTs) >= 66) {
+      lastRenderTs = now;
+      if (viz) {
+        try {
+          var t0 = performance.now();
+          viz.render();
+          var dt = performance.now() - t0;
+          consecutiveRenderErrors = 0;
+          if (dt > 220) {
+            consecutiveSlowFrames++;
+            if (consecutiveSlowFrames >= 3) {
+              notifyUnsupported();
+              return;
+            }
+          } else {
+            consecutiveSlowFrames = 0;
+          }
+        } catch (e) {
+          consecutiveRenderErrors++;
+          if (consecutiveRenderErrors >= 3) {
+            notifyUnsupported();
+            return;
+          }
+        }
+      }
+    }
+    requestAnimationFrame(loop);
+  }
+
+  window.setAudioEnergy = function(bass, mid, high, beatPulse, beatOn) {
+    beatEnabled = !!beatOn;
+    if (!audioCtx || !osc || !osc2 || !gain || reportedUnsupported) return;
+    try {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      var bKick = beatEnabled ? (beatPulse * beatBoost) : 0.0;
+      osc.frequency.setTargetAtTime(40 + bass * 210 * speedScale + bKick * 120, audioCtx.currentTime, 0.03);
+      osc2.frequency.setTargetAtTime(110 + mid * 340 + high * 260, audioCtx.currentTime, 0.03);
+      var energy = 0.08 + Math.min(1.0, (bass * 0.65 + high * 0.25 + bKick * 0.45)) * 0.9;
+      gain.gain.setTargetAtTime(energy, audioCtx.currentTime, 0.03);
+    } catch (e) {}
+  };
+
+  window.applyMilkParams = function(hueDeg, zoomRate, spd, mirrorMode, beatKick) {
+    speedScale = spd || 1.0;
+    beatBoost = beatKick || 1.0;
+    var sx = (mirrorMode === 1 || mirrorMode === 3) ? -1 : 1;
+    var sy = (mirrorMode === 2 || mirrorMode === 3) ? -1 : 1;
+    var scaleVal = Math.max(1.0, Math.min(1.22, zoomRate || 1.0));
+    canvas.style.filter = 'hue-rotate(' + Math.round(hueDeg || 0) + 'deg) saturate(' + (0.95 + (speedScale * 0.25)).toFixed(2) + ')';
+    canvas.style.transform = 'scale(' + (sx * scaleVal).toFixed(2) + ',' + (sy * scaleVal).toFixed(2) + ')';
+  };
+
+  window.loadMilkPresetHard = function(idx) {
+    if (!viz || !presetKeys.length || reportedUnsupported) return '';
+    try {
+      currentIdx = ((idx % presetKeys.length) + presetKeys.length) % presetKeys.length;
+      // Hard jump (0.0s blend) — instant switch between systems/presets
+      viz.loadPreset(presets[presetKeys[currentIdx]], 0.0);
+      if (window.MilkDropBridge) {
+        window.MilkDropBridge.onPresetChanged(presetKeys[currentIdx]);
+      }
+      return presetKeys[currentIdx];
+    } catch (e) {
+      notifyUnsupported();
+      return '';
+    }
+  };
+
+  window.addEventListener('resize', resize);
+  window.addEventListener('load', function() { setTimeout(init, 150); });
+})();
+</script>
+</body>
+</html>

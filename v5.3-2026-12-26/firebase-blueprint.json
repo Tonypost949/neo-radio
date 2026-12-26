@@ -1,0 +1,132 @@
+{
+  "entities": {
+    "NeoRadioSettings": {
+      "title": "NeoRadioSettings",
+      "description": "User's persisted NeoRadio feature toggles, 31-band EQ, visualizer, and radio receiver settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "visualizerOn": { "type": "boolean" },
+        "randomCycleOn": { "type": "boolean" },
+        "lyricsOn": { "type": "boolean" },
+        "beatResponseOn": { "type": "boolean" },
+        "responseLightsOn": { "type": "boolean" },
+        "eqEnabled": { "type": "boolean" },
+        "autoTuneEqOn": { "type": "boolean" },
+        "radioModeOn": { "type": "boolean" },
+        "songIdOn": { "type": "boolean" },
+        "lockScreenDisplayOn": { "type": "boolean" },
+        "shuffleOn": { "type": "boolean" },
+        "repeatOn": { "type": "boolean" },
+        "eqPreset": { "type": "string" },
+        "eqBands31": { "type": "array", "description": "31 numeric dB gains (-12 to +12)" },
+        "visualizerPresetId": { "type": "string" },
+        "radioSource": { "type": "string" },
+        "radioFreqMhz": { "type": "number" },
+        "rtlTcpHost": { "type": "string" },
+        "rtlTcpPort": { "type": "integer" },
+        "translationLanguage": { "type": "string" },
+        "lastArchiveId": { "type": "string", "description": "ID of the backup archive created prior to this sync" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId",
+        "visualizerOn",
+        "randomCycleOn",
+        "lyricsOn",
+        "beatResponseOn",
+        "responseLightsOn",
+        "eqEnabled",
+        "autoTuneEqOn",
+        "radioModeOn",
+        "songIdOn",
+        "lockScreenDisplayOn",
+        "shuffleOn",
+        "repeatOn",
+        "eqPreset",
+        "eqBands31",
+        "visualizerPresetId",
+        "radioSource",
+        "radioFreqMhz",
+        "rtlTcpHost",
+        "rtlTcpPort",
+        "translationLanguage",
+        "lastArchiveId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BackupArchive": {
+      "title": "BackupArchive",
+      "description": "Immutable backup snapshot created BEFORE any cloud sync overwrite.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "reason": { "type": "string" },
+        "summary": { "type": "string" },
+        "eqPreset": { "type": "string" },
+        "eqBands31": { "type": "array" },
+        "toggleSnapshot": { "type": "object" },
+        "playlistCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp via FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId",
+        "reason",
+        "summary",
+        "eqPreset",
+        "eqBands31",
+        "toggleSnapshot",
+        "playlistCount",
+        "createdAt"
+      ]
+    },
+    "UserPlaylist": {
+      "title": "UserPlaylist",
+      "description": "User-created NeoRadio playlist.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "trackIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "trackIds", "createdAt", "updatedAt"]
+    },
+    "SongIdRecord": {
+      "title": "SongIdRecord",
+      "description": "History log of songs identified in Radio mode.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "artist": { "type": "string" },
+        "sourceLabel": { "type": "string" },
+        "frequencyMhz": { "type": "number" },
+        "confidence": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "artist", "sourceLabel", "frequencyMhz", "confidence", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/settings/{settingsId}": {
+      "schema": { "$ref": "#/entities/NeoRadioSettings" },
+      "description": "Per-user persisted NeoRadio settings document."
+    },
+    "/users/{userId}/archives/{archiveId}": {
+      "schema": { "$ref": "#/entities/BackupArchive" },
+      "description": "Immutable backup archives written before every cloud sync."
+    },
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": { "$ref": "#/entities/UserPlaylist" },
+      "description": "Per-user synced NeoRadio playlists."
+    },
+    "/users/{userId}/songHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/SongIdRecord" },
+      "description": "Per-user history of Shazam-style identified radio songs."
+    }
+  }
+}

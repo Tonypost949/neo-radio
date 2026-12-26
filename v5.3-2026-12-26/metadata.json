@@ -1,0 +1,8 @@
+{
+  "name": "NeoRadio",
+  "description": "Pro DSP car stereo receiver and dual-deck DJ player with 31-band graphic EQ, full-screen lock visualizers including Winamp MilkDrop and 24 classic modes, always-on live AI lyric transcription and translation, and Gemini AI DJ studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
