@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  canvas { display: block; width: 100vw; height: 100vh; transform-origin: center center; transition: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="viz/isSupported.min.js"></script>
+<script src="viz/butterchurn.min.js"></script>
+<script src="viz/butterchurnExtraImages.min.js"></script>
+<script src="viz/butterchurnPresets.min.js"></script>
+<script src="viz/butterchurnPresetsExtra.min.js"></script>
+<script src="viz/butterchurnPresetsExtra2.min.js"></script>
+<script src="viz/butterchurnPresetsMD1.min.js"></script>
+<script src="viz/butterchurnPresetsMinimal.min.js"></script>
+<script src="viz/butterchurnPresetsNonMinimal.min.js"></script>
+<script>
+(function() {
+  var canvas = document.getElementById('c');
+  var viz = null;
+  var audioCtx = null;
+  var osc = null;
+  var osc2 = null;
+  var gain = null;
+  var presets = {};
+  var presetKeys = [];
+  var currentIdx = 0;
+  var beatEnabled = true;
+  var beatBoost = 1.0;
+  var speedScale = 1.0;
+
+  function collectPresets() {
+    var sources = [
+      window.butterchurnPresets,
+      window.butterchurnPresetsExtra,
+      window.butterchurnPresetsExtra2,
+      window.butterchurnPresetsMD1,
+      window.butterchurnPresetsMinimal,
+      window.butterchurnPresetsNonMinimal
+    ];
+    for (var i = 0; i < sources.length; i++) {
+      var src = sources[i];
+      if (!src) continue;
+      var map = typeof src.getPresets === 'function' ? src.getPresets() : src;
+      if (map && typeof map === 'object') {
+        var keys = Object.keys(map);
+        for (var k = 0; k < keys.length; k++) {
+          presets[keys[k]] = map[keys[k]];
+        }
+      }
+    }
+    presetKeys = Object.keys(presets);
+  }
+
+  function resize() {
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    var w = Math.max(256, Math.floor(window.innerWidth * dpr));
+    var h = Math.max(256, Math.floor(window.innerHeight * dpr));
+    canvas.width = w;
+    canvas.height = h;
+    if (viz) {
+      try { viz.setRendererSize(w, h); } catch (e) {}
+    }
+  }
+
+  function init() {
+    try {
+      var supported = typeof isButterchurnSupported === 'function' ? isButterchurnSupported() : true;
+      if (!supported || !window.butterchurn) {
+        if (window.MilkDropBridge) window.MilkDropBridge.onUnsupported();
+        return;
+      }
+      collectPresets();
+      var AC = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AC();
+      var dest = audioCtx.createGain();
+      dest.gain.value = 0.0;
+      osc = audioCtx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = 60;
+      osc2 = audioCtx.createOscillator();
+      osc2.type = 'triangle';
+      osc2.frequency.value = 180;
+      gain = audioCtx.createGain();
+      gain.gain.value = 0.28;
+      osc.connect(gain);
+      osc2.connect(gain);
+      gain.connect(dest);
+      dest.connect(audioCtx.destination);
+      try { osc.start(); osc2.start(); } catch (e) {}
+
+      resize();
+      var bc = window.butterchurn.default || window.butterchurn;
+      viz = bc.createVisualizer(audioCtx, canvas, {
+        width: canvas.width,
+        height: canvas.height,
+        pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+        textureRatio: 1
+      });
+      if (window.butterchurnExtraImages && typeof window.butterchurnExtraImages.getImages === 'function') {
+        try { viz.loadExtraImages(window.butterchurnExtraImages.getImages()); } catch (e) {}
+      }
+      viz.connectAudio(gain);
+
+      if (presetKeys.length > 0) {
+        currentIdx = Math.floor(Math.random() * presetKeys.length);
+        viz.loadPreset(presets[presetKeys[currentIdx]], 0.0);
+        if (window.MilkDropBridge) {
+          window.MilkDropBridge.onReady(presetKeys.length, presetKeys[currentIdx]);
+        }
+      }
+      loop();
+    } catch (e) {
+      if (window.MilkDropBridge) window.MilkDropBridge.onUnsupported();
+    }
+  }
+
+  function loop() {
+    if (viz) {
+      try { viz.render(); } catch (e) {}
+    }
+    requestAnimationFrame(loop);
+  }
+
+  window.setAudioEnergy = function(bass, mid, high, beatPulse, beatOn) {
+    beatEnabled = !!beatOn;
+    if (!audioCtx || !osc || !osc2 || !gain) return;
+    try {
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      var bKick = beatEnabled ? (beatPulse * beatBoost) : 0.0;
+      osc.frequency.setTargetAtTime(40 + bass * 210 * speedScale + bKick * 120, audioCtx.currentTime, 0.03);
+      osc2.frequency.setTargetAtTime(110 + mid * 340 + high * 260, audioCtx.currentTime, 0.03);
+      var energy = 0.08 + Math.min(1.0, (bass * 0.65 + high * 0.25 + bKick * 0.45)) * 0.9;
+      gain.gain.setTargetAtTime(energy, audioCtx.currentTime, 0.03);
+    } catch (e) {}
+  };
+
+  window.applyMilkParams = function(hueDeg, zoomRate, spd, mirrorMode, beatKick) {
+    speedScale = spd || 1.0;
+    beatBoost = beatKick || 1.0;
+    var sx = (mirrorMode === 1 || mirrorMode === 3) ? -1 : 1;
+    var sy = (mirrorMode === 2 || mirrorMode === 3) ? -1 : 1;
+    var scaleVal = Math.max(1.0, Math.min(1.22, zoomRate || 1.0));
+    canvas.style.filter = 'hue-rotate(' + Math.round(hueDeg || 0) + 'deg) saturate(' + (0.95 + (speedScale * 0.25)).toFixed(2) + ')';
+    canvas.style.transform = 'scale(' + (sx * scaleVal).toFixed(2) + ',' + (sy * scaleVal).toFixed(2) + ')';
+  };
+
+  window.loadMilkPresetHard = function(idx) {
+    if (!viz || !presetKeys.length) return '';
+    currentIdx = ((idx % presetKeys.length) + presetKeys.length) % presetKeys.length;
+    // Hard jump (0.0s blend) — instant switch between systems/presets
+    viz.loadPreset(presets[presetKeys[currentIdx]], 0.0);
+    if (window.MilkDropBridge) {
+      window.MilkDropBridge.onPresetChanged(presetKeys[currentIdx]);
+    }
+    return presetKeys[currentIdx];
+  };
+
+  window.addEventListener('resize', resize);
+  window.addEventListener('load', init);
+})();
+</script>
+</body>
+</html>

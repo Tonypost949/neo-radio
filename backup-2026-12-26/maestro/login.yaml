@@ -1,0 +1,9 @@
+appId: com.aistudio.neoradio.vxkmpq
+---
+- launchApp:
+    clearState: true
+- assertVisible: "SIGN IN WITH GOOGLE"
+- tapOn: "SIGN IN WITH GOOGLE"
+- assertVisible:
+    text: ".*@gmail.com.*"
+    optional: true

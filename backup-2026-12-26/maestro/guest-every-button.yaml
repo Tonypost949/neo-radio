@@ -1,0 +1,43 @@
+appId: com.aistudio.neoradio.vxkmpq
+---
+- launchApp:
+    clearState: true
+- tapOn: "CONTINUE WITHOUT SIGNING IN"
+- assertVisible: "PLAY"
+- tapOn: "PLAY"
+- tapOn: "PAUSE"
+- tapOn: "NEXT"
+- tapOn: "PREV"
+- tapOn: "SHUF"
+- scroll
+- tapOn: "Visualizer"
+- tapOn: "Auto Random"
+- tapOn: "Lyrics"
+- tapOn: "Beat Sync"
+- tapOn: "Lights"
+- tapOn: "31-Band EQ"
+- tapOn: "Auto-Tune"
+- tapOn: "Radio Mode"
+- tapOn: "Song ID"
+- tapOn: "Lock Screen"
+- tapOn: "Shuffle"
+- tapOn: "Repeat"
+- tapOn: "BROWSE ALL"
+- tapOn: "AVS"
+- tapOn: "MILK"
+- tapOn: "CLASSIC"
+- back
+- tapOn: "ROCK"
+- tapOn: "HIP-HOP"
+- tapOn: "CLUB"
+- tapOn: "FLAT"
+- tapOn: "HARD DROP"
+- tapOn: "VINYL KICKBACK"
+- tapOn: "BEAT BLEND"
+- tapOn: "SYNC"
+- tapOn: "RANDOM JUMP"
+- tapOn: "ID SONG"
+- tapOn: "TRANSLATE"
+- tapOn: "LIVE LISTEN & CAPTION"
+- tapOn: "DOCS"
+- back
